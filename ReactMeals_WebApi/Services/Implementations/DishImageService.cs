@@ -1,60 +1,55 @@
-﻿using ReactMeals_WebApi.Services.Interfaces;
+using ReactMeals_WebApi.Services.Interfaces;
 
-namespace ReactMeals_WebApi.Services.Implementations
+namespace ReactMeals_WebApi.Services.Implementations;
+
+// The folder where we keep the dish images (full path)
+public record ImageDirectory(string Path);
+
+public class DishImageService(ILogger<DishImageService> logger, ImageDirectory imageDirectory) : IDishImageService
 {
-    public class DishImageService(ILogger<DishImageService> logger, IConfiguration configuration, IHostEnvironment environment) : IDishImageService
+    private const int MinImageLength = 32;
+    private static readonly (byte[] Magic, string Extension)[] KnownMagicBytes =
+    [
+        ([0xFF, 0xD8, 0xFF], "jpg"),
+        ([0x89, 0x50, 0x4E, 0x47], "png"),
+        ([0x47, 0x49, 0x46, 0x38], "gif"),
+        ([0x42, 0x4D], "bmp")
+    ];
+
+    // Gives back the file extension, or null if we don't support this kind of image
+    public string ValidateImage(byte[] imageData) =>
+        imageData.Length < MinImageLength
+            ? null
+            : KnownMagicBytes.FirstOrDefault(known => imageData.AsSpan().StartsWith(known.Magic)).Extension;
+
+    public void DeleteImage(string fileName)
     {
-        private readonly string _imagePath = Path.GetFullPath(configuration["Images:Directory"] ?? "Images", environment.ContentRootPath);
-        private static readonly (byte[] Magic, string Extension)[] knownMagicBytes =
-        [
-            (new byte[] { 0xFF, 0xD8, 0xFF }, "jpg"),
-            (new byte[] { 0x89, 0x50, 0x4E, 0x47 }, "png"),
-            (new byte[] { 0x47, 0x49, 0x46, 0x38 }, "gif"),
-            (new byte[] { 0x42, 0x4D }, "bmp")
-        ];
-
-        public string ValidateImage(byte[] imageData)
+        if (!TryGetFullPath(fileName, out var path))
+            return;
+        try
         {
-            if (imageData.Length < 32)
-                return null;
-            ReadOnlySpan<byte> imageSpan = imageData;
-            foreach (var (magic, extension) in knownMagicBytes)
-            {
-                if (imageSpan.Length >= magic.Length && imageSpan[..magic.Length].SequenceEqual(magic))
-                    return extension;
-            }
-            return null;
+            File.Delete(path);
         }
-
-        public void DeleteImage(string fileName)
+        catch (Exception ex)
         {
-            if (string.IsNullOrWhiteSpace(fileName) || Path.GetFileName(fileName) != fileName ||
-                fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-                return;
-            try 
-            {
-                File.Delete(Path.Combine(_imagePath, fileName));
-            }
-            catch (Exception ex)
-            {
-                logger.LogError("Could not delete image {FileName}: {Error}", fileName, ex.Message);
-            }
+            logger.LogError(ex, "Could not delete image {FileName}", fileName);
         }
+    }
 
-        public void SaveImage(string fileName, byte[] data)
-        {
-            if (string.IsNullOrWhiteSpace(fileName) || Path.GetFileName(fileName) != fileName ||
-                fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-                throw new ArgumentException("Invalid image filename", nameof(fileName));
-            Directory.CreateDirectory(_imagePath);
-            using var stream = new FileStream(Path.Combine(_imagePath, fileName), FileMode.CreateNew, FileAccess.Write);
-            stream.Write(data);
-        }
+    public void SaveImage(string fileName, byte[] data)
+    {
+        if (!TryGetFullPath(fileName, out var path))
+            throw new ArgumentException("Invalid image filename", nameof(fileName));
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+        stream.Write(data);
+    }
 
-        public void ReplaceImage(string oldFile, string newFile, byte[] data)
-        {
-            SaveImage(newFile, data);
-            DeleteImage(oldFile);
-        }
+    // Only plain file names are allowed. This keeps everyone inside our image folder
+    private bool TryGetFullPath(string fileName, out string path)
+    {
+        var isPlainName = !string.IsNullOrWhiteSpace(fileName) && Path.GetFileName(fileName) == fileName &&
+            fileName.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
+        path = isPlainName ? Path.Combine(imageDirectory.Path, fileName) : null;
+        return isPlainName;
     }
 }

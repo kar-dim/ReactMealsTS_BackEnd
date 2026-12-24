@@ -1,12 +1,12 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using ReactMeals_WebApi.Auth;
 using ReactMeals_WebApi.Common;
 using ReactMeals_WebApi.DTO;
 using ReactMeals_WebApi.Models;
 using ReactMeals_WebApi.Services.Interfaces;
-using System.Security.Claims;
-using WebOrder = ReactMeals_WebApi.Models.WebOrder;
+using System.ComponentModel.DataAnnotations;
 
 namespace ReactMeals_WebApi.Controllers;
 
@@ -14,130 +14,80 @@ namespace ReactMeals_WebApi.Controllers;
 [ApiController]
 public class DishesController(ILogger<DishesController> logger, IDishesCacheService cache, IDishService dishService, IOrderService orderService) : ControllerBase
 {
-    //GET api/Dishes/GetDish/id
-    //public method
+    private const int MaxDishRequestSize = 8_000_000;
+
+    // GET api/Dishes/GetDish/{id}
+    // Anyone can call this
     [AllowAnonymous]
     [HttpGet("GetDish/{id:int}")]
     public ActionResult<Dish> GetDish(int id)
     {
-        var foundDish = cache.GetDishById(id);
-        if (foundDish == null)
-        {
-            logger.LogError("GetDish: Could not find dish with ID {Id}", id);
-            return NotFound(ErrorMessages.NotFound);
-        }
-        logger.LogInformation("GetDish: Found dish with ID {Id}", id);
-        return Ok(foundDish);
+        var dish = cache.GetDishById(id);
+        return dish == null ? NotFound(ErrorMessages.DishNotFound) : dish;
     }
 
-    //GET api/Dishes/GetDishes
-    //public method
+    // GET api/Dishes/GetDishes
+    // Anyone can call this
     [AllowAnonymous]
     [HttpGet("GetDishes")]
-    public ActionResult<IEnumerable<Dish>> GetDishes()
-    {
-        var foundDishes = cache.GetDishes();
-        logger.LogInformation("GetDishes: Returned all dishes. Length: {Length}", foundDishes.Count);
-        return Ok(foundDishes);
-    }
+    public ActionResult<IReadOnlyList<Dish>> GetDishes() => Ok(cache.GetDishes());
 
-    //POST api/Dishes/AddDish
-    //only for Admins, to add new dish to the database
-    [Authorize(AuthenticationSchemes = "Default", Policy = "AdminPolicy")]
+    // POST api/Dishes/AddDish
+    // Admins only. Adds a new dish
+    [Authorize(Policy = PolicyNames.Admin)]
     [HttpPost("AddDish")]
-    [RequestSizeLimit(8_000_000)]
-    public async Task<IActionResult> AddDish([FromBody] AddDishDTO dto)
+    [RequestSizeLimit(MaxDishRequestSize)]
+    public async Task<ActionResult<int>> AddDish([FromBody] AddDishDTO dto)
     {
         var result = await dishService.AddDishAsync(dto);
-        if (!result.IsSuccess)
-        {
-            logger.LogError("AddDish failed: {Error}", result.Error);
-            return result.Error switch
-            {
-                ErrorMessages.Conflict => Conflict(ErrorMessages.Conflict),
-                ErrorMessages.BadDishPriceRequest or ErrorMessages.BadDishNameRequest => BadRequest(result.Error),
-                _ => BadRequest(ErrorMessages.BadRequest),
-            };
-        }
-        return Ok(result.Value.DishId);
+        return result.IsSuccess ? Ok(result.Value.DishId) : LogAndRespond(result);
     }
 
-    //PUT api/Dishes/UpdateDish
-    //only for Admins, to edit a dish
-    [Authorize(AuthenticationSchemes = "Default", Policy = "AdminPolicy")]
+    // PUT api/Dishes/UpdateDish
+    // Admins only. Changes a dish
+    [Authorize(Policy = PolicyNames.Admin)]
     [HttpPut("UpdateDish")]
-    [RequestSizeLimit(8_000_000)]
-    public async Task<ActionResult<Dish>> UpdateDish([FromBody] AddDishDTOWithId dto)
+    [RequestSizeLimit(MaxDishRequestSize)]
+    public async Task<IActionResult> UpdateDish([FromBody] AddDishDTOWithId dto)
     {
         var result = await dishService.UpdateDishAsync(dto);
-        if (!result.IsSuccess)
-        {
-            logger.LogError("UpdateDish failed: {Error}", result.Error);
-            return result.Error switch
-            {
-                ErrorMessages.BadUpdateDishRequest => BadRequest(ErrorMessages.BadUpdateDishRequest),
-                ErrorMessages.Conflict => Conflict(ErrorMessages.Conflict),
-                ErrorMessages.BadDishNameRequest => BadRequest(ErrorMessages.BadDishNameRequest),
-                ErrorMessages.BadDishPriceRequest => BadRequest(ErrorMessages.BadDishPriceRequest),
-                _ => BadRequest(ErrorMessages.BadRequest),
-            };
-        }
-        return Ok();
+        return result.IsSuccess ? Ok() : LogAndRespond(result);
     }
 
-    //DELETE api/Dishes/DeleteDish
-    //only for Admins, to delete a dish
-    [Authorize(AuthenticationSchemes = "Default", Policy = "AdminPolicy")]
+    // DELETE api/Dishes/DeleteDish/{id}
+    // Admins only. Deletes a dish
+    [Authorize(Policy = PolicyNames.Admin)]
     [HttpDelete("DeleteDish/{id:int}")]
-    public async Task<ActionResult<Dish>> DeleteDish(int id)
+    public async Task<IActionResult> DeleteDish(int id)
     {
         var result = await dishService.DeleteDishAsync(id);
-        return result.IsSuccess ? Ok() : result.Error == ErrorMessages.Conflict
-            ? Conflict("Dish belongs to an existing order")
-            : NotFound(ErrorMessages.NotFound + $" Dish with ID {id} not found");
+        return result.IsSuccess ? Ok() : LogAndRespond(result);
     }
 
-    //insert ORDER, body value:
-    // order: ([dish1, quantity1], [dish2, quantity2],...)
-    //must be logged in -> usage of Authorize attribute (auth0 jwt checks)
+    // POST api/Dishes/Order
+    // Body: { "order": [{ "dishid": 1, "dish_counter": 2 }, ...] }
+    // The order always belongs to whoever is logged in.
+    // Trying again? Send the same Idempotency-Key and we save the order only once.
+    [Authorize]
     [HttpPost("Order")]
-    [EnableRateLimiting("orderPolicy")]
-    [Authorize(AuthenticationSchemes = "Default")]
+    [EnableRateLimiting(PolicyNames.OrderRateLimit)]
     [RequestSizeLimit(64_000)]
-    public async Task<ActionResult<WebOrder>> CreateOrder([FromBody] WebOrderDTO dto)
+    public async Task<IActionResult> CreateOrder([FromBody] WebOrderDTO dto, [FromHeader(Name = "Idempotency-Key")] Guid? idempotencyKey)
     {
-        //the order owner is the authenticated caller, not a value from the request body
-        var userId = GetUserId();
-        if (userId == null)
-            return Unauthorized(ErrorMessages.Unauthorized);
-
-        var result = await orderService.CreateOrderAsync(dto, userId);
-        if (!result.IsSuccess)
-        {
-            logger.LogError("CreateOrder: {Error}", result.Error);
-            return BadRequest(ErrorMessages.BadRequest + " " + result.Error);
-        }
-        return Ok();
+        var result = await orderService.CreateOrderAsync(dto, User.GetUserId(), idempotencyKey);
+        return result.IsSuccess ? Ok() : LogAndRespond(result);
     }
 
+    // GET api/Dishes/GetUserOrders
+    // Your own orders. Add ?page=1 to get them page by page
+    [Authorize]
     [HttpGet("GetUserOrders")]
+    public async Task<ActionResult<UserOrdersDTO>> GetUserOrders([FromQuery, Range(1, 1_000_000)] int? page, [FromQuery, Range(1, 100)] int pageSize = 20) =>
+        await orderService.GetUserOrdersAsync(User.GetUserId(), page, pageSize);
 
-    [Authorize(AuthenticationSchemes = "Default")]
-    public async Task<ActionResult<UserOrdersDTO>> GetUserOrders()
+    private ActionResult LogAndRespond(Result result)
     {
-        var callerId = GetUserId();
-        if (string.IsNullOrWhiteSpace(callerId))
-            return Unauthorized(ErrorMessages.Unauthorized);
-
-
-
-
-
-
-        var result = await orderService.GetUserOrdersAsync(callerId);
-        return Ok(result);
+        logger.LogWarning("{Action} failed: {Error}", ControllerContext.ActionDescriptor.ActionName, result.Error);
+        return this.ToErrorResponse(result);
     }
-
-    //the authenticated user's id (auth0 "sub" -> NameIdentifier), null if absent
-    private string GetUserId() => User.Claims.FirstOrDefault(c => c.Type == ClaimTypes.NameIdentifier)?.Value;
 }

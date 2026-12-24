@@ -1,26 +1,45 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using ReactMeals_WebApi.Contexts;
+using ReactMeals_WebApi.DTO;
 using ReactMeals_WebApi.Models;
 
 namespace ReactMeals_WebApi.Repositories;
 
+// Our users live in Auth0. We keep a copy here, but it can be missing if the sign up call failed.
+// That's why every save here also adds the user if needed.
 public class UserRepository(MainDbContext context)
 {
-    public async Task<bool> UserExists(User user)
-    {
-        return await context.Users.AsNoTracking().AnyAsync(localUser => localUser.User_Id == user.User_Id);
-    }
-    public async Task AddAsync(User user)
-    {
-        context.Users.Add(user);
-        await context.SaveChangesAsync();
-    }
+    public Task<DateTime?> GetDeletedAtAsync(string userId) =>
+        context.Users.Where(user => user.User_Id == userId).Select(user => user.DeletedAt).FirstOrDefaultAsync();
 
-    public async Task UpdateAsync(User newUser)
+    public Task SaveDetailsAsync(UserDTO details) => UpsertAsync(details.UserId, user => user.SetDetails(details));
+
+    public Task EnsureExistsAsync(string userId) => UpsertAsync(userId, user => user.DeletedAt = null);
+
+    public Task AnonymizeAsync(string userId) => UpsertAsync(userId, user => user.Anonymize());
+
+    private async Task UpsertAsync(string userId, Action<User> change)
     {
-        var existingUser = await context.Users.FirstOrDefaultAsync(u => u.User_Id == newUser.User_Id) 
-            ?? throw new InvalidOperationException($"User with ID {newUser.User_Id} does not exist.");
-        existingUser.UpdateUser(newUser);
-        await context.SaveChangesAsync();
+        for (var firstAttempt = true; ; firstAttempt = false)
+        {
+            var user = await context.Users.FindAsync(userId);
+            var isNew = user == null;
+            if (isNew)
+            {
+                user = new User { User_Id = userId };
+                context.Users.Add(user);
+            }
+            change(user);
+            try
+            {
+                await context.SaveChangesAsync();
+                return;
+            }
+            catch (DbUpdateException) when (isNew && firstAttempt)
+            {
+                // Another request may have just added this user. Read it again and try once more
+                context.Entry(user).State = EntityState.Detached;
+            }
+        }
     }
 }

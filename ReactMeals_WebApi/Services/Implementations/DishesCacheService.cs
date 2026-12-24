@@ -1,35 +1,33 @@
+using Microsoft.EntityFrameworkCore;
 using ReactMeals_WebApi.Contexts;
 using ReactMeals_WebApi.Models;
 using ReactMeals_WebApi.Services.Interfaces;
 
 namespace ReactMeals_WebApi.Services.Implementations;
 
-//Service that caches dishes from db with a copy-on-write mechanism
-//Each web request that needs to read/write dishes, will access this dish cache instead of going to the db directly
-//useful for bulk Get requests. After writing into the cache, controllers should immediately persist data into db
-public class DishesCacheService : IDishesCacheService
+// Keeps all the dishes in memory. We load them once, before the app takes any requests.
+// DishService updates this after every change. We never edit the list, we swap in a new one.
+// That way nobody has to wait to read it.
+public class DishesCacheService(IServiceScopeFactory serviceScopeFactory) : IDishesCacheService, IHostedService
 {
-    private volatile List<Dish> _dishes;
-    private readonly object _writeLock = new();
+    private volatile List<Dish> _dishes = [];
+    private readonly Lock _writeLock = new();
 
-    public DishesCacheService(IServiceScopeFactory serviceScopeFactory)
+    public async Task StartAsync(CancellationToken cancellationToken)
     {
-        using var scope = serviceScopeFactory.CreateScope();
+        await using var scope = serviceScopeFactory.CreateAsyncScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<MainDbContext>();
-        _dishes = [.. dbContext.Dishes.OrderBy(dish => dish.DishId)];
+        _dishes = await dbContext.Dishes.AsNoTracking().OrderBy(dish => dish.DishId).ToListAsync(cancellationToken);
     }
 
-    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public Dish GetDishById(int dishId) => _dishes.Find(dish => dish.DishId == dishId);
 
-    public Dish GetDishByName(string dishNameToCheck) =>
-        _dishes.FirstOrDefault(x => string.Equals(x.Dish_name, dishNameToCheck, StringComparison.OrdinalIgnoreCase));
+    public Dish GetDishByName(string dishName) =>
+        _dishes.Find(dish => string.Equals(dish.Dish_name, dishName, StringComparison.OrdinalIgnoreCase));
 
-    public List<Dish> GetDishes() => _dishes;
-
-    public decimal? GetDishCost(int dishId) => _dishes.Find(dish => dish.DishId == dishId)?.Price;
+    public IReadOnlyList<Dish> GetDishes() => _dishes;
 
     public void AddCacheEntry(Dish dish)
     {
@@ -40,19 +38,12 @@ public class DishesCacheService : IDishesCacheService
     public void DeleteCacheEntry(int dishId)
     {
         lock (_writeLock)
-            _dishes = _dishes.Where(d => d.DishId != dishId).ToList();
+            _dishes = [.. _dishes.Where(dish => dish.DishId != dishId)];
     }
 
     public void UpdateCacheEntry(Dish dish)
     {
         lock (_writeLock)
-        {
-            var updated = _dishes.ToList();
-            int idx = updated.FindIndex(d => d.DishId == dish.DishId);
-            if (idx != -1) updated[idx] = dish;
-            _dishes = updated;
-        }
+            _dishes = [.. _dishes.Select(current => current.DishId == dish.DishId ? dish : current)];
     }
-
-    public void Dispose() => GC.SuppressFinalize(this);
 }

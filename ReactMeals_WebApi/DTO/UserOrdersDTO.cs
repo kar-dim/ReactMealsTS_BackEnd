@@ -1,10 +1,8 @@
-﻿using ReactMeals_WebApi.Models;
-using System.Text.Json.Serialization;
-
 namespace ReactMeals_WebApi.DTO;
 
-//classes used by the "GetUserOrders" controller
+// What GetUserOrders gives back
+public record OrderedDish(int DishId, string Dish_name, string Dish_description, decimal Price, int Dish_counter);
 
-public record UserOrder(int Id, DishWithCounter[] Dishes, decimal TotalCost);
+public record UserOrder(int Id, OrderedDish[] Dishes, decimal TotalCost);
 
-public record UserOrdersDTO([property: JsonPropertyName("orders")] UserOrder[] Orders);
+public record UserOrdersDTO(UserOrder[] Orders, bool HasMore);

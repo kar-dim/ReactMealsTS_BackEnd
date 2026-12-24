@@ -1,105 +1,98 @@
+using Microsoft.EntityFrameworkCore;
 using ReactMeals_WebApi.Common;
 using ReactMeals_WebApi.DTO;
 using ReactMeals_WebApi.Models;
 using ReactMeals_WebApi.Repositories;
 using ReactMeals_WebApi.Services.Interfaces;
-using Microsoft.EntityFrameworkCore;
 
-namespace ReactMeals_WebApi.Services.Implementations
+namespace ReactMeals_WebApi.Services.Implementations;
+
+public class OrderService(IDishesCacheService cache, OrderRepository orderRepo, UserRepository userRepo) : IOrderService
 {
-    public class OrderService(IDishesCacheService cache, OrderRepository orderRepo, ILogger<OrderService> logger = null) : IOrderService
+    private const int MaxOrderLines = 100;
+    private const int MaxQuantityPerDish = 100;
+    // Auth0 ids that end like this belong to apps, not to people
+    private const string MachineClientSuffix = "@clients";
+
+    // Saves a new order
+    public async Task<Result> CreateOrderAsync(WebOrderDTO dto, string userId, Guid? idempotencyKey)
     {
-        private const int MaxOrderItemsCount = 100;
-        private const decimal MaxOrderTotal = 9999999999999999.99m;
+        if (dto?.Order == null || dto.Order.Count is 0 or > MaxOrderLines || userId.EndsWith(MachineClientSuffix) ||
+            dto.Order.Any(item => item == null || item.DishId <= 0 || item.Dish_counter <= 0))
+            return Result.Failure(ErrorKind.Validation, ErrorMessages.BadOrderRequest);
 
-        //Create the order, write to db
-        public async Task<Result> CreateOrderAsync(WebOrderDTO dto, string userId)
+        // The same dish can show up more than once. Add them together
+        var quantities = dto.Order
+            .GroupBy(item => item.DishId)
+            .ToDictionary(group => group.Key, group => group.Sum(item => (long)item.Dish_counter));
+        if (quantities.Values.Any(quantity => quantity > MaxQuantityPerDish))
+            return Result.Failure(ErrorKind.Validation, $"You can order up to {MaxQuantityPerDish} of each dish");
+
+        if (await FindPreviousAttemptAsync(userId, idempotencyKey, quantities) is { } previousResult)
+            return previousResult;
+
+        // Always use our own names and prices. Never trust the ones in the request
+        List<WebOrderItem> items = [];
+        foreach (var (dishId, quantity) in quantities)
         {
-            if (dto?.Order == null || string.IsNullOrWhiteSpace(userId) || dto.Order.Count == 0 || dto.Order.Count > MaxOrderItemsCount ||
-                dto.Order.Any(item => item == null || item.Dish_counter <= 0 || item.DishId <= 0))
-                return Result.Failure("Invalid order data");
-
-            if (!await orderRepo.UserExistsAsync(userId))
-                return Result.Failure("Registered user was not found");
-
-            //Get the cost of each dish from the cache
-            // Group duplicate dish IDs from client payload into single aggregated line items
-            List<WebOrderItemDTO> aggregatedOrder;
-            try
+            var dish = cache.GetDishById(dishId);
+            if (dish == null || dish.Price <= 0)
+                return Result.Failure(ErrorKind.Validation, ErrorMessages.OrderDishUnavailable);
+            items.Add(new WebOrderItem
             {
-                aggregatedOrder = [.. dto.Order
-                    .GroupBy(item => item.DishId)
-                    .Select(group => new WebOrderItemDTO(group.Key, checked(group.Sum(x => x.Dish_counter))))];
-            }
-            catch (OverflowException)
-            {
-                return Result.Failure("Order total is too large");
-            }
-
-            var sanitizedDto = dto with { Order = aggregatedOrder };
-
-            var itemDishes = sanitizedDto.Order.Select(item => new
-            {
-                Item = item,
-                Dish = cache.GetDishById(item.DishId)
-            }).ToList();
-
-            //check if all items are valid by checking the cost (from cache)
-            var invalid = itemDishes.FirstOrDefault(x => x.Dish == null || x.Dish.Price <= 0 ||
-                decimal.Round(x.Dish.Price, 2) != x.Dish.Price);
-            if (invalid != null)
-                return Result.Failure($"Invalid DishId: {invalid.Item.DishId}");
-
-            //calculate total cost of each dish
-            decimal totalCost;
-            try
-            {
-                totalCost = itemDishes.Sum(x => checked(x.Dish.Price * x.Item.Dish_counter));
-            }
-            catch (OverflowException)
-            {
-                return Result.Failure("Order total is too large");
-            }
-            if (totalCost > MaxOrderTotal)
-                return Result.Failure("Order total is too large");
-
-            var order = WebOrderDTOMapping.OrderDTOtoOrder(sanitizedDto, totalCost, userId);
-            foreach (var pair in order.Order.Zip(itemDishes))
-            {
-                var item = pair.First;
-                var dish = pair.Second.Dish;
-                item.Dish_name = dish.Dish_name;
-                item.Dish_description = dish.Dish_description;
-                item.Price = dish.Price;
-            }
-            try
-            {
-                await orderRepo.AddAsync(order);
-            }
-            catch (DbUpdateException ex)
-            {
-                logger?.LogError(ex, "Failed to persist order for user {UserId}: {ErrorMessage}. Inner: {InnerMessage}",
-                    userId, ex.Message, ex.InnerException?.Message);
-                return Result.Failure("Order references a user or dish that is no longer available");
-            }
-            return Result.Success();
+                DishId = dishId,
+                Dish_counter = (int)quantity,
+                Dish_name = dish.Dish_name,
+                Dish_description = dish.Dish_description,
+                Price = dish.Price
+            });
         }
 
-
-        //Retrieve all the user's orders
-        public async Task<UserOrdersDTO> GetUserOrdersAsync(string userId)
+        await userRepo.EnsureExistsAsync(userId);
+        try
         {
-            var orders = await orderRepo.GetUserOrdersAsync(userId);
-            if (orders.Count == 0)
-                return new UserOrdersDTO([]);
-            var userOrders = orders
-                .GroupBy(o => o.WebOrderId)
-                .Select(group => new UserOrder(
-                    group.Key,
-                    [.. group.Select(g => new DishWithCounter(g.DishId, g.Dish_name, g.Dish_description, g.Price, g.Dish_counter))],
-                    group.First().TotalCost))
-                .ToArray();
-            return new UserOrdersDTO(userOrders);
+            await orderRepo.AddAsync(new WebOrder
+            {
+                UserId = userId,
+                IdempotencyKey = idempotencyKey,
+                Order = items,
+                TotalCost = items.Sum(item => item.Price * item.Dish_counter)
+            });
         }
+        catch (DbUpdateException)
+        {
+            // The same order came in twice, and the other one was saved first
+            if (await FindPreviousAttemptAsync(userId, idempotencyKey, quantities) is { } parallelResult)
+                return parallelResult;
+            // Someone just deleted one of the dishes
+            if (!await orderRepo.AllDishesExistAsync(quantities.Keys))
+                return Result.Failure(ErrorKind.Validation, ErrorMessages.OrderDishUnavailable);
+            throw;
+        }
+        return Result.Success();
+    }
+
+    // Gets the user's orders
+    public async Task<UserOrdersDTO> GetUserOrdersAsync(string userId, int? page, int pageSize)
+    {
+        if (page == null)
+            return new UserOrdersDTO([.. await orderRepo.GetUserOrdersAsync(userId, 0, int.MaxValue)], false);
+
+        // Ask for one extra order. If we get it, there is another page
+        var orders = await orderRepo.GetUserOrdersAsync(userId, (page.Value - 1) * pageSize, pageSize + 1);
+        return new UserOrdersDTO([.. orders.Take(pageSize)], orders.Count > pageSize);
+    }
+
+    // Did we already save an order with this key? If not, you get null
+    private async Task<Result> FindPreviousAttemptAsync(string userId, Guid? idempotencyKey, Dictionary<int, long> quantities)
+    {
+        if (idempotencyKey == null)
+            return null;
+        var order = await orderRepo.FindByIdempotencyKeyAsync(userId, idempotencyKey.Value);
+        if (order == null)
+            return null;
+        var isSameOrder = order.Order.Count == quantities.Count &&
+            order.Order.All(item => quantities.TryGetValue(item.DishId, out var quantity) && quantity == item.Dish_counter);
+        return isSameOrder ? Result.Success() : Result.Failure(ErrorKind.Conflict, ErrorMessages.OrderKeyReused);
     }
 }

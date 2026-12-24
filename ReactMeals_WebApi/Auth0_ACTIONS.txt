@@ -1,18 +1,16 @@
-/* 
-//////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-AFTER REGISTER ACTION (GET ACCESS TOKEN FROM M2M AUTH0 API + CALL BACKEND API TO INSERT THE REGISTERED USER)
-//////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+/*
+  After sign up: get a token from Auth0, then tell our API about the new user.
 */
 
 const axios = require("axios");
 
 exports.onExecutePostUserRegistration = async (event) => {
 
-  //dev client id/client secret, stored online in Auth0 action as Secret Values
+  // The client id and secret are saved in the Auth0 action, under Secrets
   const client_id = event.secrets.CLIENT_ID;
   const client_secret = event.secrets.CLIENT_SECRET;
 
-  //Request the access token
+  // Ask Auth0 for a token
   let options = { method: 'POST',
     url: `https://dev-f0vakdckhtwh0dl8.us.auth0.com/oauth/token`,
     headers: { 'content-type': 'application/json' },
@@ -24,8 +22,8 @@ exports.onExecutePostUserRegistration = async (event) => {
   } catch (err) {
     throw new Error('Could not acquire registration token');
   }
-  //call .NET API Controller (send the token + user data to insert to db)
-  //.NET API "hosted" with NGROK, but could be a normal server
+  // Send the new user to our API
+  // We use ngrok here, but any public address works
   const access_token = res.data.access_token;
   const user = {
     user_id: event.user.user_id,
@@ -48,10 +46,8 @@ exports.onExecutePostUserRegistration = async (event) => {
 
 
 
-/* 
-//////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-AFTER LOGIN ACTION (ADD USER METADATA TO IDTOKEN CLAIM -> CUSTOM DATA WILL BE AVAILABLE IN FRONTEND/REACT APP)
-//////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+/*
+  After login: add the user's details to the id token. The React app reads them from there.
 */
 
 

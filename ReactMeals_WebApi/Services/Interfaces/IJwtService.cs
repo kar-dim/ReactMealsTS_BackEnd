@@ -1,9 +1,9 @@
-﻿using ReactMeals_WebApi.Models;
-
 namespace ReactMeals_WebApi.Services.Interfaces;
 
-// Interface that defines JWT (token) operations
+public record ManagementToken(string Value, TimeSpan Lifetime);
+
 public interface IJwtService
 {
-    public Task<Token> RenewToken();
+    // Null if Auth0 didn't give us a token we can use
+    public Task<ManagementToken> RenewTokenAsync(CancellationToken cancellationToken);
 }

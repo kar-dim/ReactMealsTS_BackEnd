@@ -1,43 +1,34 @@
-﻿using System.ComponentModel.DataAnnotations;
-using System.Text.Json.Serialization;
+using ReactMeals_WebApi.DTO;
+using System.ComponentModel.DataAnnotations;
 
 namespace ReactMeals_WebApi.Models;
 
 public class User
 {
-    public User() { }
-
-    public User(string user_id, string email, string name, string lastName, string address)
-    {
-        SetProperties(user_id, email, name, lastName, address);
-    }
-    public void UpdateUser(User other)
-    {
-        SetProperties(other.User_Id, other.Email, other.Name, other.LastName, other.Address);
-    }
-
-    private void SetProperties(string user_id, string email, string name, string lastName, string address)
-    {
-        User_Id = user_id;
-        Email = email;
-        Name = name;
-        LastName = lastName;
-        Address = address;
-    }
-
     [Key]
-    [JsonPropertyName("user_id")]
-    public string User_Id { get; set; } //"user_id" from auth0
+    public string User_Id { get; set; } // "user_id" in Auth0
+    public string Email { get; set; } // "email" in Auth0
 
-    public string Email { get; set; } //"email" from auth0
+    // These come from the user's metadata in Auth0
+    public string Name { get; set; } // "name"
+    public string LastName { get; set; } // "last_name"
+    public string Address { get; set; } // "address"
 
-    //data from custom auth0 user_metadata
-    public string Name { get; set; } //"name"
-    public string LastName { get; set; } //"last_name"
-    public string Address { get; set; } //"address"
+    // Set when we delete the user. We clear their details but keep the row, because their orders need it
+    public DateTime? DeletedAt { get; set; }
 
-    public override string ToString()
+    public void SetDetails(UserDTO details)
     {
-        return "User ID " + User_Id + " email: " + Email + " Name: " + Name + " Last Name: " + LastName + " Address: " + Address + "\n";
+        Email = details.Email;
+        Name = details.Name;
+        LastName = details.LastName;
+        Address = details.Address;
+        DeletedAt = null;
+    }
+
+    public void Anonymize()
+    {
+        Email = Name = LastName = Address = null;
+        DeletedAt = DateTime.UtcNow;
     }
 }

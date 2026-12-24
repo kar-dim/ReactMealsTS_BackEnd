@@ -2,70 +2,53 @@ using ReactMeals_WebApi.Services.Interfaces;
 
 namespace ReactMeals_WebApi.Services.Implementations;
 
-public class JwtRenewalService(IServiceScopeFactory serviceScopeFactory, ILogger<JwtRenewalService> logger) : IJwtRenewalService
+// Always keeps a fresh Auth0 token ready for us
+public class JwtRenewalService(IJwtService jwtService, ILogger<JwtRenewalService> logger) : BackgroundService, IJwtRenewalService
 {
-    //written by the background renewal loop, read by request threads -> volatile for visibility
+    private static readonly TimeSpan RenewBeforeExpiry = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan MinDelay = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan FirstRetryDelay = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromMinutes(5);
+
+    // One thread writes this and others read it. "volatile" makes sure they see the new value
     private volatile string _managementApiToken = string.Empty;
-    public string ManagementApiToken
-    {
-        get => _managementApiToken;
-        set => _managementApiToken = value;
-    }
+    public string ManagementApiToken => _managementApiToken;
 
-    public Task StartAsync(CancellationToken cancellationToken)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        //start the token renewal loop
-        Task.Run(async () => await RenewTokenLoop(cancellationToken), cancellationToken);
-        return Task.CompletedTask;
-    }
-
-    //Main service loop which renews the token
-    public async Task RenewTokenLoop(CancellationToken cancellationToken)
-    {
-        logger.LogInformation("Renew token main loop started");
-        while (!cancellationToken.IsCancellationRequested)
+        var retryDelay = FirstRetryDelay;
+        while (!stoppingToken.IsCancellationRequested)
         {
-            try
-            {
-                // JwtService is created fresh each loop; the access token stays in memory.
-                using var scope = serviceScopeFactory.CreateScope();
-                var jwtService = scope.ServiceProvider.GetRequiredService<IJwtService>();
+            var token = await TryRenewTokenAsync(stoppingToken);
+            _managementApiToken = token?.Value ?? string.Empty;
 
-                var newAccessToken = await jwtService.RenewToken();
-                if (newAccessToken == null)
-                {
-                    ManagementApiToken = string.Empty;
-                    logger.LogError("Error while renewing token, waiting 20 seconds and trying again...");
-                    await Task.Delay(TimeSpan.FromSeconds(20), cancellationToken);
-                    continue;
-                }
-                ManagementApiToken = newAccessToken.TokenValue;
-                logger.LogInformation("Successfully renewed token");
-                TimeSpan sleepTime = newAccessToken.ExpiryDate.Subtract(TimeSpan.FromSeconds(30)) - DateTime.Now;
-                if (sleepTime > TimeSpan.Zero)
-                    await Task.Delay(sleepTime, cancellationToken);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            TimeSpan delay;
+            if (token == null)
             {
-                //normal shutdown
-                break;
+                delay = retryDelay;
+                retryDelay = retryDelay * 2 < MaxRetryDelay ? retryDelay * 2 : MaxRetryDelay;
+                logger.LogError("Could not renew the ManagementAPI token, trying again in {Delay}", delay);
             }
-            catch (Exception ex)
+            else
             {
-                // if something unexpected happens, log and retry after a short delay
-                logger.LogError("Unexpected error in token renewal loop: {Error}", ex.Message);
-                await Task.Delay(TimeSpan.FromSeconds(20), cancellationToken);
+                delay = token.Lifetime - RenewBeforeExpiry;
+                retryDelay = FirstRetryDelay;
+                logger.LogInformation("Successfully renewed the ManagementAPI token");
             }
+            await Task.Delay(delay > MinDelay ? delay : MinDelay, stoppingToken);
         }
     }
 
-    public async Task StopAsync(CancellationToken cancellationToken)
+    private async Task<ManagementToken> TryRenewTokenAsync(CancellationToken stoppingToken)
     {
-        await Task.CompletedTask;
-    }
-
-    public void Dispose()
-    {
-        GC.SuppressFinalize(this);
+        try
+        {
+            return await jwtService.RenewTokenAsync(stoppingToken);
+        }
+        catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+        {
+            logger.LogError(ex, "Unexpected error while renewing the ManagementAPI token");
+            return null;
+        }
     }
 }

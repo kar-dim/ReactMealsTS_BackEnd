@@ -19,12 +19,12 @@ This repository contains the **backend** implementation (in both .NET and Java) 
 
 ## Technologies
 
-### 🔹 .NET Core (default)
+### .NET Core (default)
 
 - Uses EF Core and SQL Server.
 - Set `Auth0__M2M_ClientSecret` as an environment secret, or place the secret value alone in `m2m_secret.txt` at the app content root for local development.
 
-### 🔸 Java Spring Boot (branch: `spring`)
+### Java Spring Boot (branch: `spring`)
 
 - Uses Spring Boot with JPA (Hibernate) + HikariCP, by default connects to the same local MS SQL Server as the .NET implementation (uses different database).
 - Auth0 secret and its various properties should be stored in a `secret.properties` file.
@@ -59,11 +59,25 @@ auth0.m2m_clientsecret=...
 4. Start the backend server.
 5. Launch the frontend described at [ReactMealsTS_FrontEnd](https://github.com/kar-dim/ReactMealsTS_FrontEnd).
 
-Before starting an existing database with this version, apply the `PreserveOrderItems` EF Core migration. It copies current dish details into existing order items, changes the dish foreign key so a dish with orders cannot be deleted, and removes previously stored Management API bearer tokens. New Management API tokens are kept in memory. Details already lost through earlier dish deletions cannot be restored by the migration.
 
-With the EF Core CLI installed, run `dotnet ef database update --project ReactMeals_WebApi/ReactMeals_WebApi.csproj` from the repository root.
+### Configuration
 
-The `CreateUser` endpoint accepts only tokens whose `azp` or `client_id` claim matches `Auth0:M2M_RegistrationClientID` (or `Auth0:M2M_ClientID` when that setting is absent). Configure this to the Auth0 Action client ID before deploying. Set `Images:Directory` to a writable, persistent directory for uploaded dish images; it defaults to `Images` under the app content root. Copy existing dish images into that directory when changing it.
+- `Auth0:M2M_RegistrationClientID`: the client ID of the Auth0 Action. `CreateUser` accepts only tokens whose `azp` or `client_id` claim matches it. Defaults to `Auth0:M2M_ClientID`.
+- `Images:Directory`: a writable, persistent directory for the dish images. Defaults to `Images` under the app content root. Copy the existing images into it when changing it.
+- Addresses: `launchSettings.json` sets them during development (use the `https` profile for `https://localhost:7008`). A published app listens on `http://localhost:5179`, see `appsettings.Production.json`. The API doesn't redirect http to https. Use the https address directly.
+
+### Tests
+
+Run `dotnet test --solution ReactMeals_WebApi.sln`. The tests need no SQL Server, Auth0 account or secret.
+
+---
+
+## API behaviour worth knowing
+
+- **Orders** are limited to 5 per minute for each user, and to 100 of each dish.
+- **`Idempotency-Key`** (optional header of `POST api/Dishes/Order`, a GUID): repeating a request with the same key does not create a second order. Use a new key for each cart: the same key with different dishes returns 409.
+- **`GET api/Dishes/GetUserOrders`** returns all the orders, or one page of them with `?page=1&pageSize=20`. `hasMore` tells if there are more pages.
+- **Deleting a user** removes them from Auth0, and clears their personal data in the database. The row and its orders stay, and access tokens issued before the deletion are rejected.
 
 ---
 

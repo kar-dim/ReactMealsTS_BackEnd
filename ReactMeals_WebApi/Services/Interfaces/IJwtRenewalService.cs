@@ -1,8 +1,8 @@
-﻿namespace ReactMeals_WebApi.Services.Interfaces;
+namespace ReactMeals_WebApi.Services.Interfaces;
 
-// Interface that defines JWT renewal operations
-public interface IJwtRenewalService : IHostedService, IDisposable
+// Gives you the token we use to manage users in Auth0
+public interface IJwtRenewalService
 {
-    public Task RenewTokenLoop(CancellationToken cancellationToken);
-    public string ManagementApiToken { get; set; }
+    // Empty if we don't have a working token right now
+    public string ManagementApiToken { get; }
 }

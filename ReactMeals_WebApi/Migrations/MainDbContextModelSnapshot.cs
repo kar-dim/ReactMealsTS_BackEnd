@@ -17,7 +17,7 @@ namespace ReactMeals_WebApi.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "7.0.9")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -37,7 +37,8 @@ namespace ReactMeals_WebApi.Migrations
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Dish_name")
-                        .HasColumnType("nvarchar(max)");
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.Property<string>("Dish_url")
                         .HasColumnType("nvarchar(max)");
@@ -48,29 +49,11 @@ namespace ReactMeals_WebApi.Migrations
 
                     b.HasKey("DishId");
 
+                    b.HasIndex("Dish_name")
+                        .IsUnique()
+                        .HasFilter("[Dish_name] IS NOT NULL");
+
                     b.ToTable("Dishes");
-                });
-
-            modelBuilder.Entity("ReactMeals_WebApi.Models.Token", b =>
-                {
-                    b.Property<int>("TokenId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
-
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("TokenId"));
-
-                    b.Property<DateTime>("ExpiryDate")
-                        .HasColumnType("datetime2");
-
-                    b.Property<string>("TokenType")
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<string>("TokenValue")
-                        .HasColumnType("nvarchar(max)");
-
-                    b.HasKey("TokenId");
-
-                    b.ToTable("Tokens");
                 });
 
             modelBuilder.Entity("ReactMeals_WebApi.Models.User", b =>
@@ -80,6 +63,9 @@ namespace ReactMeals_WebApi.Migrations
 
                     b.Property<string>("Address")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime2");
 
                     b.Property<string>("Email")
                         .HasColumnType("nvarchar(max)");
@@ -103,10 +89,12 @@ namespace ReactMeals_WebApi.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<Guid?>("IdempotencyKey")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<decimal>("TotalCost")
                         .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)")
-                        .HasAnnotation("Relational:JsonPropertyName", "totalCost");
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<string>("UserId")
                         .HasColumnType("nvarchar(450)");
@@ -115,16 +103,20 @@ namespace ReactMeals_WebApi.Migrations
 
                     b.HasIndex("UserId");
 
+                    b.HasIndex("UserId", "IdempotencyKey")
+                        .IsUnique()
+                        .HasFilter("[UserId] IS NOT NULL AND [IdempotencyKey] IS NOT NULL");
+
                     b.ToTable("Orders");
                 });
 
             modelBuilder.Entity("ReactMeals_WebApi.Models.WebOrderItem", b =>
                 {
-                    b.Property<int?>("Id")
+                    b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int?>("Id"));
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
                     b.Property<int>("DishId")
                         .HasColumnType("int");
@@ -132,10 +124,10 @@ namespace ReactMeals_WebApi.Migrations
                     b.Property<int>("Dish_counter")
                         .HasColumnType("int");
 
-                    b.Property<string>("Dish_name")
+                    b.Property<string>("Dish_description")
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<string>("Dish_description")
+                    b.Property<string>("Dish_name")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<decimal>("Price")
@@ -152,8 +144,6 @@ namespace ReactMeals_WebApi.Migrations
                     b.HasIndex("WebOrderId");
 
                     b.ToTable("OrderItems");
-
-                    b.HasAnnotation("Relational:JsonPropertyName", "order");
                 });
 
             modelBuilder.Entity("ReactMeals_WebApi.Models.WebOrder", b =>
