@@ -88,7 +88,7 @@ public sealed class ApiFactory : WebApplicationFactory<DishesController>
     }
 
     public HttpClient CreateUserClient(string userId, DateTime? issuedAt = null) => CreateClient(userId, UserAudience, "spa", [], issuedAt);
-    public HttpClient CreateAdminClient() => CreateClient("auth0|admin", UserAudience, "spa", ["admin:admin"]);
+    public HttpClient CreateAdminClient(string userId = "auth0|admin") => CreateClient(userId, UserAudience, "spa", ["admin:admin"]);
     public HttpClient CreateRegistrationClient(string clientId = RegistrationClientId) => CreateClient(clientId + "@clients", RegistrationAudience, clientId, []);
 
     private HttpClient CreateClient(string userId, string audience, string clientId, string[] permissions, DateTime? issuedAt = null)

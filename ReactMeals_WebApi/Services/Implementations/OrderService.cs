@@ -72,14 +72,11 @@ public class OrderService(IDishesCacheService cache, OrderRepository orderRepo, 
         return Result.Success();
     }
 
-    // Gets the user's orders
-    public async Task<UserOrdersDTO> GetUserOrdersAsync(string userId, int? page, int pageSize)
+    // Gets one page of the user's orders
+    public async Task<UserOrdersDTO> GetUserOrdersAsync(string userId, int page, int pageSize)
     {
-        if (page == null)
-            return new UserOrdersDTO([.. await orderRepo.GetUserOrdersAsync(userId, 0, int.MaxValue)], false);
-
         // Ask for one extra order. If we get it, there is another page
-        var orders = await orderRepo.GetUserOrdersAsync(userId, (page.Value - 1) * pageSize, pageSize + 1);
+        var orders = await orderRepo.GetUserOrdersAsync(userId, (page - 1) * pageSize, pageSize + 1);
         return new UserOrdersDTO([.. orders.Take(pageSize)], orders.Count > pageSize);
     }
 

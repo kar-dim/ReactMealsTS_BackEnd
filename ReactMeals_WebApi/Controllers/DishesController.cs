@@ -40,7 +40,10 @@ public class DishesController(ILogger<DishesController> logger, IDishesCacheServ
     public async Task<ActionResult<int>> AddDish([FromBody] AddDishDTO dto)
     {
         var result = await dishService.AddDishAsync(dto);
-        return result.IsSuccess ? Ok(result.Value.DishId) : LogAndRespond(result);
+        if (!result.IsSuccess)
+            return LogAndRespond(result);
+        LogAdminAction("added", result.Value);
+        return result.Value.DishId;
     }
 
     // PUT api/Dishes/UpdateDish
@@ -51,7 +54,10 @@ public class DishesController(ILogger<DishesController> logger, IDishesCacheServ
     public async Task<IActionResult> UpdateDish([FromBody] AddDishDTOWithId dto)
     {
         var result = await dishService.UpdateDishAsync(dto);
-        return result.IsSuccess ? Ok() : LogAndRespond(result);
+        if (!result.IsSuccess)
+            return LogAndRespond(result);
+        LogAdminAction("updated", result.Value);
+        return Ok();
     }
 
     // DELETE api/Dishes/DeleteDish/{id}
@@ -61,7 +67,10 @@ public class DishesController(ILogger<DishesController> logger, IDishesCacheServ
     public async Task<IActionResult> DeleteDish(int id)
     {
         var result = await dishService.DeleteDishAsync(id);
-        return result.IsSuccess ? Ok() : LogAndRespond(result);
+        if (!result.IsSuccess)
+            return LogAndRespond(result);
+        LogAdminAction("deleted", result.Value);
+        return Ok();
     }
 
     // POST api/Dishes/Order
@@ -79,11 +88,15 @@ public class DishesController(ILogger<DishesController> logger, IDishesCacheServ
     }
 
     // GET api/Dishes/GetUserOrders
-    // Your own orders. Add ?page=1 to get them page by page
+    // Your own orders, newest first. You get one page at a time, starting from ?page=1
     [Authorize]
     [HttpGet("GetUserOrders")]
-    public async Task<ActionResult<UserOrdersDTO>> GetUserOrders([FromQuery, Range(1, 1_000_000)] int? page, [FromQuery, Range(1, 100)] int pageSize = 20) =>
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<UserOrdersDTO>> GetUserOrders([FromQuery, Range(1, 1_000_000)] int page = 1, [FromQuery, Range(1, 100)] int pageSize = 20) =>
         await orderService.GetUserOrdersAsync(User.GetUserId(), page, pageSize);
+
+    private void LogAdminAction(string action, Dish dish) =>
+        logger.LogInformation("Admin {AdminId} {Action} dish {DishId} ({DishName})", User.GetUserId(), action, dish.DishId, dish.Dish_name);
 
     private ActionResult LogAndRespond(Result result)
     {

@@ -8,5 +8,5 @@ public interface IDishService
 {
     public Task<Result<Dish>> AddDishAsync(AddDishDTO dto);
     public Task<Result<Dish>> UpdateDishAsync(AddDishDTOWithId dto);
-    public Task<Result> DeleteDishAsync(int id);
+    public Task<Result<Dish>> DeleteDishAsync(int id);
 }

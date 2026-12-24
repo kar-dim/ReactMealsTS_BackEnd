@@ -11,6 +11,8 @@ public class DishService(DishRepository dishRepo, IDishesCacheService cache, IDi
 {
     private const decimal MinDishPrice = 0.01m;
     private const decimal MaxDishPrice = 256.00m;
+    private const int MaxDescriptionLength = 1_000;
+    private const int MaxExtendedInfoLength = 10_000;
     private const int MaxBase64StringLength = 7_000_000;
     private const int MaxImageSizeBytes = 5_000_000;
 
@@ -30,13 +32,13 @@ public class DishService(DishRepository dishRepo, IDishesCacheService cache, IDi
     });
 
     // Deletes a dish and its image
-    public Task<Result> DeleteDishAsync(int id) => RunExclusiveAsync(async () =>
+    public Task<Result<Dish>> DeleteDishAsync(int id) => RunExclusiveAsync(async () =>
     {
         var dish = cache.GetDishById(id);
         if (dish == null)
-            return Result.Failure(ErrorKind.NotFound, ErrorMessages.DishNotFound);
+            return Result<Dish>.Failure(ErrorKind.NotFound, ErrorMessages.DishNotFound);
         if (await dishRepo.HasOrdersAsync(id))
-            return Result.Failure(ErrorKind.Conflict, ErrorMessages.DishHasOrders);
+            return Result<Dish>.Failure(ErrorKind.Conflict, ErrorMessages.DishHasOrders);
 
         try
         {
@@ -50,12 +52,12 @@ public class DishService(DishRepository dishRepo, IDishesCacheService cache, IDi
         {
             // Maybe someone ordered it just now, after our check
             if (await dishRepo.HasOrdersAsync(id))
-                return Result.Failure(ErrorKind.Conflict, ErrorMessages.DishHasOrders);
+                return Result<Dish>.Failure(ErrorKind.Conflict, ErrorMessages.DishHasOrders);
             throw;
         }
         cache.DeleteCacheEntry(id);
         await DeleteImageIfUnusedAsync(dish.Dish_url);
-        return Result.Success();
+        return Result<Dish>.Success(dish);
     });
 
     // existingDish is null when the dish is new
@@ -65,6 +67,8 @@ public class DishService(DishRepository dishRepo, IDishesCacheService cache, IDi
         var name = dto.DishName?.Trim();
         if (string.IsNullOrEmpty(name) || name.Length > Dish.MaxNameLength)
             return Result<Dish>.Failure(ErrorKind.Validation, ErrorMessages.BadDishNameRequest);
+        if (dto.DishDescription?.Length > MaxDescriptionLength || dto.DishExtendedInfo?.Length > MaxExtendedInfoLength)
+            return Result<Dish>.Failure(ErrorKind.Validation, ErrorMessages.DishTextTooLong);
         if (!IsValidPrice(dto.Price))
             return Result<Dish>.Failure(ErrorKind.Validation, ErrorMessages.BadDishPriceRequest);
         var sameName = cache.GetDishByName(name);

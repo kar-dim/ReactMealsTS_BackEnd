@@ -74,10 +74,11 @@ Run `dotnet test --solution ReactMeals_WebApi.sln`. The tests need no SQL Server
 
 ## API behaviour worth knowing
 
-- **Orders** are limited to 5 per minute for each user, and to 100 of each dish.
+- **Limits:** each user can send 5 orders and 120 requests in total per minute. An order can have up to 100 of each dish.
+- **Only a frontend on `localhost`** can call the API from a browser. The list of addresses is in `Program.cs`.
 - **`Idempotency-Key`** (optional header of `POST api/Dishes/Order`, a GUID): repeating a request with the same key does not create a second order. Use a new key for each cart: the same key with different dishes returns 409.
-- **`GET api/Dishes/GetUserOrders`** returns all the orders, or one page of them with `?page=1&pageSize=20`. `hasMore` tells if there are more pages.
-- **Deleting a user** removes them from Auth0, and clears their personal data in the database. The row and its orders stay, and access tokens issued before the deletion are rejected.
+- **`GET api/Dishes/GetUserOrders`** returns one page of orders, newest first. Use `?page=1&pageSize=20` to pick the page. `hasMore` tells if there are more pages.
+- **Deleting a user** removes them from Auth0, and clears their personal data in the database. The row and its orders stay, and access tokens issued before the deletion are rejected. Admins can't delete themselves.
 
 ---
 

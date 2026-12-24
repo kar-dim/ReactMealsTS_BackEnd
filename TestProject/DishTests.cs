@@ -124,6 +124,16 @@ public sealed class DishTests : IDisposable
     };
 
     [Theory]
+    [InlineData(1_000, 10_000, HttpStatusCode.OK)]
+    [InlineData(1_001, 1, HttpStatusCode.BadRequest)]
+    [InlineData(1, 10_001, HttpStatusCode.BadRequest)]
+    public async Task DishTexts_HaveASizeLimit(int description, int extendedInfo, HttpStatusCode expected)
+    {
+        var dish = new { dishId = 1, dish_name = "Sushi", price = 1, dish_description = new string('d', description), dish_extended_info = new string('e', extendedInfo) };
+        Assert.Equal(expected, (await _api.CreateAdminClient().PutAsJsonAsync("api/Dishes/UpdateDish", dish, Token)).StatusCode);
+    }
+
+    [Theory]
     [MemberData(nameof(InvalidDishes), DisableDiscoveryEnumeration = true)]
     public async Task AddDish_RejectsInvalidData(string name, decimal price, string image)
     {

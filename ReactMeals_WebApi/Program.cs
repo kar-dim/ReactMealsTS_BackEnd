@@ -30,7 +30,7 @@ var m2mClientSecret = builder.Configuration["Auth0:M2M_ClientSecret"] ??
 if (string.IsNullOrWhiteSpace(m2mClientSecret))
     throw new InvalidOperationException("Auth0:M2M_ClientSecret is required");
 builder.Configuration["Auth0:M2M_ClientSecret"] = m2mClientSecret;
-string[] allowedCorsOrigins = ["http://localhost:3000", "http://localhost:5173", "http://127.0.0.1:3000", "https://react-meals-ts-front-end.vercel.app"];
+string[] allowedCorsOrigins = ["http://localhost:3000", "http://localhost:5173", "http://127.0.0.1:3000"];
 string[] allowedCorsHeaders = ["X-Requested-With", "Content-Type", "Authorization", "Idempotency-Key", "ngrok-skip-browser-warning"];
 
 // Database (the connection string is in appsettings)
@@ -45,16 +45,18 @@ builder.Services.AddScoped<UserRepository>();
 builder.Services.AddControllers();
 builder.Services.AddProblemDetails();
 
-// Each user can send up to 5 orders per minute
+// How many requests we accept per minute
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddPolicy(PolicyNames.OrderRateLimit, context => RateLimitPartition.GetFixedWindowLimiter(
-        context.User.GetUserId() ?? string.Empty,
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1) }));
+    // 120 of any kind for each user. If you're not logged in, we count by address
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+        LimitPerMinute(context.User.GetUserId() ?? context.Connection.RemoteIpAddress?.ToString() ?? string.Empty, 120));
+    // 5 orders for each user
+    options.AddPolicy(PolicyNames.OrderRateLimit, context => LimitPerMinute(context.User.GetUserId() ?? string.Empty, 5));
 });
 
-// Only our frontend can call the API from a browser (local or on Vercel)
+// Only a frontend running on this computer can call the API from a browser
 builder.Services.AddCors(options => options.AddPolicy(name: corsPolicyName, policy =>
     policy.WithOrigins(allowedCorsOrigins).AllowAnyMethod().WithHeaders(allowedCorsHeaders)));
 
@@ -133,6 +135,9 @@ app.UseAuthorization();
 app.UseRateLimiter();
 app.MapControllers();
 app.Run();
+
+static RateLimitPartition<string> LimitPerMinute(string key, int limit) =>
+    RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions { PermitLimit = limit, Window = TimeSpan.FromMinutes(1) });
 
 static void ConfigureJwt(JwtBearerOptions options, string domain, string audience)
 {

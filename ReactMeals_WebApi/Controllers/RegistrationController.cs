@@ -11,6 +11,7 @@ namespace ReactMeals_WebApi.Controllers;
 [Route("api/Users")]
 [ApiController]
 [Authorize(AuthenticationSchemes = PolicyNames.RegistrationScheme, Policy = PolicyNames.RegistrationClient)]
+[RequestSizeLimit(64_000)]
 public class RegistrationController(UserRepository userRepository, ILogger<RegistrationController> logger) : ControllerBase
 {
     // POST api/Users/CreateUser
@@ -20,6 +21,8 @@ public class RegistrationController(UserRepository userRepository, ILogger<Regis
     {
         if (string.IsNullOrWhiteSpace(user.UserId) || string.IsNullOrWhiteSpace(user.Email))
             return BadRequest(ErrorMessages.BadUserRequest);
+        if (user.IsTooLong)
+            return BadRequest(ErrorMessages.UserDetailsTooLong);
         await userRepository.SaveDetailsAsync(user);
         logger.LogInformation("New user registered from Auth0");
         return user;

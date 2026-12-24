@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using ReactMeals_WebApi.DTO;
+using ReactMeals_WebApi.Models;
 using System.Net;
 using System.Net.Http.Json;
 
@@ -114,7 +115,7 @@ public sealed class OrderTests : IDisposable
     }
 
     [Fact]
-    public async Task GetUserOrders_ReturnsOwnOrdersNewestFirst_WithOptionalPages()
+    public async Task GetUserOrders_ReturnsOwnOrdersNewestFirst_PageByPage()
     {
         var client = _api.CreateUserClient("auth0|a");
         for (var quantity = 1; quantity <= 3; quantity++)
@@ -134,6 +135,20 @@ public sealed class OrderTests : IDisposable
         Assert.False(second.HasMore);
 
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("api/Dishes/GetUserOrders?page=0", Token)).StatusCode);
+    }
+
+    [Fact]
+    public async Task GetUserOrders_NeverReturnsEverythingAtOnce()
+    {
+        using (var db = _api.CreateDbContext())
+        {
+            db.Users.Add(new User { User_Id = "auth0|a" });
+            db.Orders.AddRange(Enumerable.Range(0, 25).Select(_ => new WebOrder { UserId = "auth0|a", Order = [new WebOrderItem { DishId = 1, Dish_counter = 1 }] }));
+            await db.SaveChangesAsync(Token);
+        }
+        var orders = await _api.CreateUserClient("auth0|a").GetFromJsonAsync<UserOrdersDTO>("api/Dishes/GetUserOrders", Token);
+        Assert.Equal(20, orders.Orders.Length);
+        Assert.True(orders.HasMore);
     }
 
     // The frontend needs these exact names

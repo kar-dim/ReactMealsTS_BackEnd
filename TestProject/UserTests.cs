@@ -125,8 +125,30 @@ public sealed class UserTests : IDisposable
     public async Task DeletedAdmin_LosesAdminAccess()
     {
         var admin = _api.CreateAdminClient();
-        Assert.Equal(HttpStatusCode.OK, (await admin.DeleteAsync("api/Users/DeleteUser/auth0%7Cadmin", Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _api.CreateAdminClient("auth0|boss").DeleteAsync("api/Users/DeleteUser/auth0%7Cadmin", Token)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await admin.GetAsync("api/Users/GetUsers", Token)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("auth0%7Cadmin")]
+    [InlineData("%20AUTH0%7Cadmin%20")]
+    public async Task Admins_CannotDeleteThemselves(string ownId)
+    {
+        var admin = _api.CreateAdminClient();
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.DeleteAsync($"api/Users/DeleteUser/{ownId}", Token)).StatusCode);
+        Assert.Empty(_api.Auth0.Requests);
+        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync("api/Users/GetUsers", Token)).StatusCode);
+    }
+
+    [Fact]
+    public async Task UserDetails_HaveASizeLimit()
+    {
+        _api.Auth0.AddUser("auth0|a", "a@x", Metadata);
+        var tooLong = Details("auth0|a", name: new string('n', 451));
+        Assert.Equal(HttpStatusCode.BadRequest, (await _api.CreateAdminClient().PutAsJsonAsync("api/Users/UpdateUser", tooLong, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _api.CreateRegistrationClient().PostAsJsonAsync("api/Users/CreateUser", tooLong, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _api.CreateAdminClient().DeleteAsync("api/Users/DeleteUser/" + new string('n', 451), Token)).StatusCode);
+        Assert.Empty(_api.Auth0.Requests);
     }
 
     [Fact]
