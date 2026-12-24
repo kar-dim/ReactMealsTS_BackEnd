@@ -8,7 +8,7 @@ This repository contains the **backend** implementation (in both .NET and Java) 
 
 ## Features
 
-- **NGROK** support for secure HTTPS tunneling during development.
+- **Runs on your own computer.** NGROK can give it a public address during development, but it's off by default.
 - **EF Core** with SQL Server for database access and persistence (.NET version).
 - **Auth0 Integration** for authentication and authorization:
   - User registration and login
@@ -85,4 +85,4 @@ Run `dotnet test --solution ReactMeals_WebApi.sln`. The tests need no SQL Server
 ## Notes
 
 - Do **not** commit any secret files (like `secret.properties` or `m2m_secret.txt`) to version control.
-- NGROK can be used for secure HTTPS development tunnel.
+- NGROK is off by default. Setting `ngrok:enabled` to `true` in `appsettings.json` makes the API public while it runs in Development.

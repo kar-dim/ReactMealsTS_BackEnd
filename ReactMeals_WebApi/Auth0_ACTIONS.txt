@@ -1,5 +1,7 @@
 /*
   After sign up: get a token from Auth0, then tell our API about the new user.
+  This only works while ngrok is on. You don't need it when ngrok is off:
+  the API adds new users on their first order.
 */
 
 const axios = require("axios");

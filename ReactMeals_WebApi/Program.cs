@@ -81,8 +81,8 @@ builder.Services.AddAuthorizationBuilder()
         context.User.HasClaim(claim => claim.Type is "azp" or "client_id" && claim.Value == registrationClientId)));
 
 // Our own services
-// ngrok gives us a public address during development
-if (builder.Environment.IsDevelopment())
+// ngrok makes the API public. It stays off unless you set ngrok:enabled to true
+if (builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("ngrok:enabled"))
     builder.Services.AddHostedService<NgrokTunnelService>();
 // Dishes and orders
 builder.Services.AddSingleton(new ImageDirectory(imagesPath));
@@ -102,7 +102,7 @@ builder.Services.AddHostedService(provider => provider.GetRequiredService<JwtRen
 builder.Services.AddSingleton<IAuth0ManagementClient, Auth0ManagementClient>();
 
 var app = builder.Build();
-// Never show error details to the caller. Not even in Development, because ngrok makes it public.
+// Never show error details to the caller. Not even in Development, because ngrok can make it public.
 // You can still find them in the log.
 app.UseExceptionHandler();
 app.UseCors(corsPolicyName);

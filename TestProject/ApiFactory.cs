@@ -37,15 +37,19 @@ public sealed class ApiFactory : WebApplicationFactory<DishesController>
 
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("reactmeals-tests-");
     private readonly string _environment;
+    private readonly string _ngrokEnabled;
 
     public FakeAuth0 Auth0 { get; } = new();
     private string ConnectionString => $"Data Source={Path.Combine(_directory.FullName, "test.db")}";
+    public bool StartsNgrok { get; private set; }
     public string ImagesPath => Path.Combine(_directory.FullName, "images");
 
     // You start with two dishes: Sushi (id 1, costs 8.37) and Pastitsio (id 2, costs 10.00)
-    public ApiFactory(string environment = "Production")
+    // Leave ngrokEnabled empty to use the value from appsettings.json
+    public ApiFactory(string environment = "Production", string ngrokEnabled = null)
     {
         _environment = environment;
+        _ngrokEnabled = ngrokEnabled;
         using var db = CreateDbContext();
         db.Database.EnsureCreated();
         db.Dishes.AddRange(
@@ -67,9 +71,12 @@ public sealed class ApiFactory : WebApplicationFactory<DishesController>
         builder.UseSetting("Auth0:M2M_Domain", "auth0.invalid");
         builder.UseSetting("Auth0:M2M_RegistrationClientID", RegistrationClientId);
         builder.UseSetting("Images:Directory", ImagesPath);
+        if (_ngrokEnabled != null)
+            builder.UseSetting("ngrok:enabled", _ngrokEnabled);
         builder.ConfigureLogging(logging => logging.ClearProviders());
         builder.ConfigureTestServices(services =>
         {
+            StartsNgrok = services.Any(service => service.ImplementationType == typeof(NgrokTunnelService));
             // Only load the dishes at startup. We don't want real Auth0 calls or ngrok in our tests
             services.RemoveAll<IHostedService>();
             services.AddHostedService(provider => provider.GetRequiredService<DishesCacheService>());

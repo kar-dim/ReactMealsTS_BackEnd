@@ -105,6 +105,18 @@ public sealed class SecurityTests
         Assert.Equal(isTrusted, response.Headers.Contains("Access-Control-Allow-Origin"));
     }
 
+    // ngrok makes the API public. It must never start by accident
+    [Theory]
+    [InlineData("Development", null, false)]
+    [InlineData("Development", "true", true)]
+    [InlineData("Production", "true", false)]
+    public void Ngrok_StaysOffUnlessYouTurnItOn(string environment, string enabled, bool starts)
+    {
+        using var api = new ApiFactory(environment, enabled);
+        api.CreateClient();
+        Assert.Equal(starts, api.StartsNgrok);
+    }
+
     [Fact]
     public async Task Cors_AllowsTheIdempotencyKeyHeader()
     {
